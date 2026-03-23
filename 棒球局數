@@ -1,0 +1,480 @@
+import React, { useState } from 'react';
+import { Minus, Plus, RefreshCcw, ChevronUp, ChevronDown, RotateCcw } from 'lucide-react';
+
+export default function App() {
+  // --- 狀態管理 (State) ---
+  // 隊伍
+  const [awayTeam, setAwayTeam] = useState('客隊');
+  const [homeTeam, setHomeTeam] = useState('主隊');
+  
+  // 隊伍顏色
+  const [awayColor, setAwayColor] = useState('#1d4ed8'); // 預設客隊藍色
+  const [homeColor, setHomeColor] = useState('#b91c1c'); // 預設主隊紅色
+
+  // 局數 (1開始) 與 上下半局 (true = 上半, false = 下半)
+  const [inning, setInning] = useState(1);
+  const [isTopInning, setIsTopInning] = useState(true);
+
+  // 各局分數紀錄 (預設 9 局，未進行的局數為 null)
+  const [awayLine, setAwayLine] = useState(() => {
+    const arr = Array(9).fill(null);
+    arr[0] = 0; // 一局上半預設為 0
+    return arr;
+  });
+  const [homeLine, setHomeLine] = useState(Array(9).fill(null));
+
+  // 自動計算總分
+  const awayScore = awayLine.reduce((total, score) => total + (score ?? 0), 0);
+  const homeScore = homeLine.reduce((total, score) => total + (score ?? 0), 0);
+
+  // 安打與失誤 (全場總計)
+  const [awayHits, setAwayHits] = useState(0);
+  const [awayErrors, setAwayErrors] = useState(0);
+  const [homeHits, setHomeHits] = useState(0);
+  const [homeErrors, setHomeErrors] = useState(0);
+
+  // 壘包 (1, 2, 3) true 代表有跑者
+  const [bases, setBases] = useState({ 1: false, 2: false, 3: false });
+
+  // 好壞球與出局數
+  const [balls, setBalls] = useState(0);    // 0-3
+  const [strikes, setStrikes] = useState(0); // 0-2
+  const [outs, setOuts] = useState(0);       // 0-2
+
+  // 重置確認視窗狀態
+  const [showResetModal, setShowResetModal] = useState(false);
+
+  // --- 操作邏輯 (Handlers) ---
+  const toggleBase = (baseNumber) => {
+    setBases(prev => ({ ...prev, [baseNumber]: !prev[baseNumber] }));
+  };
+
+  const cycleBalls = () => setBalls(b => (b + 1) % 4);
+  const cycleStrikes = () => setStrikes(s => (s + 1) % 3);
+  const cycleOuts = () => setOuts(o => (o + 1) % 3);
+
+  const resetCount = () => {
+    setBalls(0);
+    setStrikes(0);
+  };
+
+  // 修改目前半局的分數
+  const handleScoreChange = (team, delta) => {
+    const idx = inning - 1;
+    if (team === 'away') {
+      setAwayLine(prev => {
+        const next = [...prev];
+        while (next.length <= idx) next.push(null); // 延長賽自動擴充陣列
+        const current = next[idx] ?? 0;
+        next[idx] = Math.max(0, current + delta);
+        return next;
+      });
+    } else {
+      setHomeLine(prev => {
+        const next = [...prev];
+        while (next.length <= idx) next.push(null);
+        const current = next[idx] ?? 0;
+        next[idx] = Math.max(0, current + delta);
+        return next;
+      });
+    }
+  };
+
+  const nextHalfInning = () => {
+    // 清空壘包與計數
+    setBases({ 1: false, 2: false, 3: false });
+    setBalls(0);
+    setStrikes(0);
+    setOuts(0);
+    
+    let nextInning = inning;
+    let nextIsTop = !isTopInning;
+
+    // 切換上下半局，如果是下半局結束則局數+1
+    if (!isTopInning) {
+      nextInning += 1;
+    }
+    
+    setInning(nextInning);
+    setIsTopInning(nextIsTop);
+
+    // 幫下一個半局預設填入 0 (讓畫面上顯示 0 而不是空白)
+    const idx = nextInning - 1;
+    if (nextIsTop) {
+      setAwayLine(prev => {
+        const next = [...prev];
+        while (next.length <= idx) next.push(null);
+        if (next[idx] === null) next[idx] = 0;
+        return next;
+      });
+    } else {
+      setHomeLine(prev => {
+        const next = [...prev];
+        while (next.length <= idx) next.push(null);
+        if (next[idx] === null) next[idx] = 0;
+        return next;
+      });
+    }
+  };
+
+  const confirmReset = () => {
+    const newAway = Array(9).fill(null);
+    newAway[0] = 0;
+    setAwayLine(newAway);
+    setHomeLine(Array(9).fill(null));
+    setInning(1);
+    setIsTopInning(true);
+    setBases({ 1: false, 2: false, 3: false });
+    setBalls(0);
+    setStrikes(0);
+    setOuts(0);
+    setAwayHits(0);
+    setAwayErrors(0);
+    setHomeHits(0);
+    setHomeErrors(0);
+    setShowResetModal(false);
+  };
+
+  // --- UI 元件 ---
+  const renderDots = (count, max, colorClass) => {
+    return Array.from({ length: max }).map((_, i) => (
+      <div 
+        key={i} 
+        className={`w-6 h-6 sm:w-8 sm:h-8 rounded-full border-2 transition-colors duration-200 ${
+          i < count ? colorClass : 'border-slate-600 bg-slate-800'
+        }`}
+      />
+    ));
+  };
+
+  // 決定記分板要顯示幾局 (最少 9 局，延長賽則增加)
+  const totalColumns = Math.max(9, inning, awayLine.length, homeLine.length);
+
+  return (
+    <div className="min-h-screen bg-slate-950 text-slate-100 font-sans p-4 flex flex-col items-center overflow-x-hidden">
+      {/* 標題與重置鈕 */}
+      <div className="w-full max-w-5xl flex justify-between items-center mb-4 px-2 sm:px-4">
+        <h1 className="text-xl sm:text-2xl font-bold text-slate-300 tracking-wider">BASEBALL SCOREBOARD</h1>
+        <button 
+          onClick={() => setShowResetModal(true)}
+          className="flex items-center gap-2 px-3 py-2 bg-slate-800 hover:bg-slate-700 rounded text-sm text-slate-300 transition"
+        >
+          <RotateCcw size={16} /> <span className="hidden sm:inline">重新比賽</span>
+        </button>
+      </div>
+
+      <div className="w-full max-w-5xl bg-slate-900 border border-slate-700 rounded-2xl shadow-2xl p-4 sm:p-8 flex flex-col gap-8">
+        
+        {/* === 1-9局 傳統記分板 (Line Score) === */}
+        <div className="w-full overflow-x-auto bg-slate-950/50 rounded-xl border border-slate-700 p-2 sm:p-4">
+          <table className="w-full text-center text-slate-300 font-mono text-base sm:text-lg min-w-[600px]">
+            <thead>
+              <tr className="text-slate-500 border-b border-slate-700">
+                <th className="text-left font-sans py-2 px-4 w-1/4">TEAM</th>
+                {Array.from({ length: totalColumns }).map((_, i) => (
+                  <th key={i} className="py-2 px-1 sm:px-2 w-8 sm:w-10">{i + 1}</th>
+                ))}
+                <th className="py-2 px-4 text-yellow-500 font-bold ml-2">R</th>
+                <th className="py-2 px-3 text-blue-400 font-bold">H</th>
+                <th className="py-2 px-3 text-red-400 font-bold">E</th>
+              </tr>
+            </thead>
+            <tbody>
+              {/* 客隊列 */}
+              <tr className="border-b border-slate-700/50">
+                <td className="text-left font-sans font-bold py-3 px-4 text-white truncate max-w-[120px]" style={{ backgroundColor: awayColor }}>{awayTeam}</td>
+                {Array.from({ length: totalColumns }).map((_, i) => {
+                  const isActive = inning === i + 1 && isTopInning;
+                  const val = awayLine[i];
+                  return (
+                    <td key={i} className="py-2 px-1 sm:px-2">
+                      <div className={`w-8 h-8 sm:w-10 sm:h-10 mx-auto flex items-center justify-center ${isActive ? 'bg-slate-700 text-yellow-400 font-bold rounded ring-1 ring-slate-500 shadow-inner' : ''}`}>
+                        {val !== null && val !== undefined ? val : ''}
+                      </div>
+                    </td>
+                  );
+                })}
+                <td className="py-3 px-4 text-yellow-400 font-bold text-xl sm:text-2xl">{awayScore}</td>
+                <td className="py-3 px-3 text-blue-400 font-bold text-lg sm:text-xl">{awayHits}</td>
+                <td className="py-3 px-3 text-red-400 font-bold text-lg sm:text-xl">{awayErrors}</td>
+              </tr>
+              {/* 主隊列 */}
+              <tr>
+                <td className="text-left font-sans font-bold py-3 px-4 text-white truncate max-w-[120px]" style={{ backgroundColor: homeColor }}>{homeTeam}</td>
+                {Array.from({ length: totalColumns }).map((_, i) => {
+                  const isActive = inning === i + 1 && !isTopInning;
+                  const val = homeLine[i];
+                  return (
+                    <td key={i} className="py-2 px-1 sm:px-2">
+                      <div className={`w-8 h-8 sm:w-10 sm:h-10 mx-auto flex items-center justify-center ${isActive ? 'bg-slate-700 text-yellow-400 font-bold rounded ring-1 ring-slate-500 shadow-inner' : ''}`}>
+                        {val !== null && val !== undefined ? val : ''}
+                      </div>
+                    </td>
+                  );
+                })}
+                <td className="py-3 px-4 text-yellow-400 font-bold text-xl sm:text-2xl">{homeScore}</td>
+                <td className="py-3 px-3 text-blue-400 font-bold text-lg sm:text-xl">{homeHits}</td>
+                <td className="py-3 px-3 text-red-400 font-bold text-lg sm:text-xl">{homeErrors}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        {/* === 上半部：局數與目前得分操作 === */}
+        <div className="flex flex-col sm:flex-row justify-between items-center gap-6 sm:gap-8">
+          
+          {/* 客隊 (Away) 操作 */}
+          <div className="flex flex-col items-center gap-4 w-full sm:w-1/3">
+            <div className="flex items-center gap-2 w-full p-2 rounded-lg shadow-inner" style={{ backgroundColor: awayColor }}>
+              <input 
+                type="color" 
+                value={awayColor}
+                onChange={(e) => setAwayColor(e.target.value)}
+                className="w-8 h-8 rounded cursor-pointer border-0 bg-transparent p-0"
+                title="更改客隊顏色"
+              />
+              <input 
+                type="text" 
+                value={awayTeam}
+                onChange={(e) => setAwayTeam(e.target.value)}
+                className="bg-transparent text-center text-2xl sm:text-3xl font-bold text-white focus:outline-none w-full drop-shadow-md"
+              />
+            </div>
+            <div className="flex items-center gap-3 sm:gap-4">
+              <button onClick={() => handleScoreChange('away', -1)} className="p-2 sm:p-3 bg-slate-800 rounded-full hover:bg-slate-700 text-slate-400">
+                <Minus size={20} className="sm:w-6 sm:h-6" />
+              </button>
+              <div className="text-6xl sm:text-8xl font-mono font-bold text-yellow-400 w-20 sm:w-24 text-center leading-none">
+                {awayScore}
+              </div>
+              <button onClick={() => handleScoreChange('away', 1)} className="p-2 sm:p-3 bg-slate-800 rounded-full hover:bg-slate-700 text-slate-400">
+                <Plus size={20} className="sm:w-6 sm:h-6" />
+              </button>
+            </div>
+            
+            {/* 客隊 安打與失誤操作 */}
+            <div className="flex justify-center gap-3 w-full">
+              <div className="flex items-center gap-1.5 bg-slate-800/80 px-2 py-1 rounded-lg border border-slate-700">
+                <span className="text-blue-400 font-bold text-xs sm:text-sm">H</span>
+                <button onClick={() => setAwayHits(h => Math.max(0, h - 1))} className="p-0.5 sm:p-1 bg-slate-900 rounded hover:bg-slate-700 text-slate-400"><Minus size={14}/></button>
+                <span className="w-4 sm:w-6 text-center font-mono font-bold text-slate-200 text-sm sm:text-base">{awayHits}</span>
+                <button onClick={() => setAwayHits(h => h + 1)} className="p-0.5 sm:p-1 bg-slate-900 rounded hover:bg-slate-700 text-slate-400"><Plus size={14}/></button>
+              </div>
+              <div className="flex items-center gap-1.5 bg-slate-800/80 px-2 py-1 rounded-lg border border-slate-700">
+                <span className="text-red-400 font-bold text-xs sm:text-sm">E</span>
+                <button onClick={() => setAwayErrors(e => Math.max(0, e - 1))} className="p-0.5 sm:p-1 bg-slate-900 rounded hover:bg-slate-700 text-slate-400"><Minus size={14}/></button>
+                <span className="w-4 sm:w-6 text-center font-mono font-bold text-slate-200 text-sm sm:text-base">{awayErrors}</span>
+                <button onClick={() => setAwayErrors(e => e + 1)} className="p-0.5 sm:p-1 bg-slate-900 rounded hover:bg-slate-700 text-slate-400"><Plus size={14}/></button>
+              </div>
+            </div>
+          </div>
+
+          {/* 局數 (Inning) 操作 */}
+          <div className="flex flex-col items-center justify-center bg-slate-800 p-4 sm:p-6 rounded-xl border border-slate-700 w-full sm:w-1/4">
+            <div className="text-slate-400 text-sm sm:text-base font-bold mb-2">INNING</div>
+            <div className="flex items-center gap-3 sm:gap-4">
+              <button 
+                onClick={() => setIsTopInning(!isTopInning)} 
+                className={`p-1 sm:p-2 rounded hover:bg-slate-700 transition ${isTopInning ? 'text-yellow-400' : 'text-slate-500'}`}
+              >
+                <ChevronUp size={28} className="sm:w-9 sm:h-9" strokeWidth={3} />
+              </button>
+              
+              <div className="flex flex-col items-center">
+                <button onClick={() => setInning(i => i + 1)} className="p-1 text-slate-500 hover:text-white"><Plus size={16} /></button>
+                <div className="text-4xl sm:text-5xl font-mono font-bold text-white">{inning}</div>
+                <button onClick={() => setInning(i => Math.max(1, i - 1))} className="p-1 text-slate-500 hover:text-white"><Minus size={16} /></button>
+              </div>
+
+              <button 
+                onClick={() => setIsTopInning(!isTopInning)} 
+                className={`p-1 sm:p-2 rounded hover:bg-slate-700 transition ${!isTopInning ? 'text-yellow-400' : 'text-slate-500'}`}
+              >
+                <ChevronDown size={28} className="sm:w-9 sm:h-9" strokeWidth={3} />
+              </button>
+            </div>
+            <div className="mt-2 text-xs sm:text-sm text-slate-400">
+              {isTopInning ? '上半局' : '下半局'}
+            </div>
+          </div>
+
+          {/* 主隊 (Home) 操作 */}
+          <div className="flex flex-col items-center gap-4 w-full sm:w-1/3">
+            <div className="flex items-center gap-2 w-full p-2 rounded-lg shadow-inner" style={{ backgroundColor: homeColor }}>
+              <input 
+                type="color" 
+                value={homeColor}
+                onChange={(e) => setHomeColor(e.target.value)}
+                className="w-8 h-8 rounded cursor-pointer border-0 bg-transparent p-0"
+                title="更改主隊顏色"
+              />
+              <input 
+                type="text" 
+                value={homeTeam}
+                onChange={(e) => setHomeTeam(e.target.value)}
+                className="bg-transparent text-center text-2xl sm:text-3xl font-bold text-white focus:outline-none w-full drop-shadow-md"
+              />
+            </div>
+            <div className="flex items-center gap-3 sm:gap-4">
+              <button onClick={() => handleScoreChange('home', -1)} className="p-2 sm:p-3 bg-slate-800 rounded-full hover:bg-slate-700 text-slate-400">
+                <Minus size={20} className="sm:w-6 sm:h-6" />
+              </button>
+              <div className="text-6xl sm:text-8xl font-mono font-bold text-yellow-400 w-20 sm:w-24 text-center leading-none">
+                {homeScore}
+              </div>
+              <button onClick={() => handleScoreChange('home', 1)} className="p-2 sm:p-3 bg-slate-800 rounded-full hover:bg-slate-700 text-slate-400">
+                <Plus size={20} className="sm:w-6 sm:h-6" />
+              </button>
+            </div>
+            
+            {/* 主隊 安打與失誤操作 */}
+            <div className="flex justify-center gap-3 w-full">
+              <div className="flex items-center gap-1.5 bg-slate-800/80 px-2 py-1 rounded-lg border border-slate-700">
+                <span className="text-blue-400 font-bold text-xs sm:text-sm">H</span>
+                <button onClick={() => setHomeHits(h => Math.max(0, h - 1))} className="p-0.5 sm:p-1 bg-slate-900 rounded hover:bg-slate-700 text-slate-400"><Minus size={14}/></button>
+                <span className="w-4 sm:w-6 text-center font-mono font-bold text-slate-200 text-sm sm:text-base">{homeHits}</span>
+                <button onClick={() => setHomeHits(h => h + 1)} className="p-0.5 sm:p-1 bg-slate-900 rounded hover:bg-slate-700 text-slate-400"><Plus size={14}/></button>
+              </div>
+              <div className="flex items-center gap-1.5 bg-slate-800/80 px-2 py-1 rounded-lg border border-slate-700">
+                <span className="text-red-400 font-bold text-xs sm:text-sm">E</span>
+                <button onClick={() => setHomeErrors(e => Math.max(0, e - 1))} className="p-0.5 sm:p-1 bg-slate-900 rounded hover:bg-slate-700 text-slate-400"><Minus size={14}/></button>
+                <span className="w-4 sm:w-6 text-center font-mono font-bold text-slate-200 text-sm sm:text-base">{homeErrors}</span>
+                <button onClick={() => setHomeErrors(e => e + 1)} className="p-0.5 sm:p-1 bg-slate-900 rounded hover:bg-slate-700 text-slate-400"><Plus size={14}/></button>
+              </div>
+            </div>
+          </div>
+
+        </div>
+
+        {/* === 下半部：壘包與 B-S-O === */}
+        <div className="flex flex-col md:flex-row justify-center items-center gap-10 md:gap-12 lg:gap-20 pt-6 border-t border-slate-800">
+          
+          {/* 兩隊分數摘要 (轉播字卡風格) */}
+          <div className="flex flex-col justify-center gap-3 bg-slate-950/50 p-4 sm:p-5 rounded-xl border border-slate-700 shadow-inner w-56 sm:w-64">
+            <div className="flex justify-between items-center">
+              <div className="flex items-center gap-2 px-2 py-1 rounded shadow-sm" style={{ backgroundColor: awayColor }}>
+                <span className={`text-sm ${isTopInning ? 'text-yellow-400 animate-pulse' : 'text-transparent'}`}>▶</span>
+                <span className="font-bold text-lg sm:text-xl truncate max-w-[90px] sm:max-w-[120px] text-white drop-shadow-md">{awayTeam}</span>
+              </div>
+              <span className={`font-mono font-bold text-4xl sm:text-5xl ${isTopInning ? 'text-yellow-400' : 'text-slate-300'}`}>{awayScore}</span>
+            </div>
+            <div className="w-full h-[2px] bg-slate-700"></div>
+            <div className="flex justify-between items-center">
+              <div className="flex items-center gap-2 px-2 py-1 rounded shadow-sm" style={{ backgroundColor: homeColor }}>
+                <span className={`text-sm ${!isTopInning ? 'text-yellow-400 animate-pulse' : 'text-transparent'}`}>▶</span>
+                <span className="font-bold text-lg sm:text-xl truncate max-w-[90px] sm:max-w-[120px] text-white drop-shadow-md">{homeTeam}</span>
+              </div>
+              <span className={`font-mono font-bold text-4xl sm:text-5xl ${!isTopInning ? 'text-yellow-400' : 'text-slate-300'}`}>{homeScore}</span>
+            </div>
+          </div>
+
+          {/* 壘包圖示 (Diamond) 加上下方局數標示 */}
+          <div className="flex flex-col items-center gap-2">
+            <div className="relative w-24 h-24 sm:w-32 sm:h-32">
+              {/* 二壘 (Top) */}
+              <button 
+                onClick={() => toggleBase(2)}
+                className={`absolute top-0 left-1/2 -translate-x-1/2 w-8 h-8 sm:w-10 sm:h-10 rotate-45 border-4 transition-colors duration-200 ${
+                  bases[2] ? 'bg-yellow-400 border-yellow-200 shadow-[0_0_15px_rgba(250,204,21,0.6)]' : 'bg-slate-800 border-slate-600 hover:bg-slate-700'
+                }`}
+              />
+              {/* 三壘 (Left) */}
+              <button 
+                onClick={() => toggleBase(3)}
+                className={`absolute top-1/2 left-0 -translate-y-1/2 w-8 h-8 sm:w-10 sm:h-10 rotate-45 border-4 transition-colors duration-200 ${
+                  bases[3] ? 'bg-yellow-400 border-yellow-200 shadow-[0_0_15px_rgba(250,204,21,0.6)]' : 'bg-slate-800 border-slate-600 hover:bg-slate-700'
+                }`}
+              />
+              {/* 一壘 (Right) */}
+              <button 
+                onClick={() => toggleBase(1)}
+                className={`absolute top-1/2 right-0 -translate-y-1/2 w-8 h-8 sm:w-10 sm:h-10 rotate-45 border-4 transition-colors duration-200 ${
+                  bases[1] ? 'bg-yellow-400 border-yellow-200 shadow-[0_0_15px_rgba(250,204,21,0.6)]' : 'bg-slate-800 border-slate-600 hover:bg-slate-700'
+                }`}
+              />
+            </div>
+            
+            <div className="mt-2 sm:mt-4 flex flex-col items-center gap-1.5">
+              <div className="text-3xl sm:text-4xl font-bold text-slate-200 flex items-center gap-2">
+                <span className="text-yellow-400">{isTopInning ? '▲' : '▼'}</span>
+                <span>  {inning}  </span>
+              </div>
+              <div className="text-slate-500 text-xs sm:text-sm">點擊壘包切換跑者</div>
+            </div>
+          </div>
+
+          {/* B-S-O 計數器 */}
+          <div className="flex flex-col gap-4 sm:gap-6">
+            
+            {/* 壞球 (Balls) */}
+            <div className="flex items-center gap-4 sm:gap-6 cursor-pointer group" onClick={cycleBalls}>
+              <div className="text-2xl sm:text-3xl font-bold text-green-500 w-6 sm:w-8 group-hover:text-green-400">B</div>
+              <div className="flex gap-2 sm:gap-3">
+                {renderDots(balls, 3, 'bg-green-500 border-green-300 shadow-[0_0_10px_rgba(34,197,94,0.6)]')}
+              </div>
+            </div>
+
+            {/* 好球 (Strikes) */}
+            <div className="flex items-center gap-4 sm:gap-6 cursor-pointer group" onClick={cycleStrikes}>
+              <div className="text-2xl sm:text-3xl font-bold text-yellow-500 w-6 sm:w-8 group-hover:text-yellow-400">S</div>
+              <div className="flex gap-2 sm:gap-3">
+                {renderDots(strikes, 2, 'bg-yellow-500 border-yellow-300 shadow-[0_0_10px_rgba(234,179,8,0.6)]')}
+              </div>
+            </div>
+
+            {/* 出局 (Outs) */}
+            <div className="flex items-center gap-4 sm:gap-6 cursor-pointer group" onClick={cycleOuts}>
+              <div className="text-2xl sm:text-3xl font-bold text-red-500 w-6 sm:w-8 group-hover:text-red-400">O</div>
+              <div className="flex gap-2 sm:gap-3">
+                {renderDots(outs, 2, 'bg-red-600 border-red-400 shadow-[0_0_10px_rgba(220,38,38,0.8)]')}
+              </div>
+            </div>
+
+          </div>
+
+        </div>
+
+        {/* === 控制面板 (快捷操作) === */}
+        <div className="flex flex-col sm:flex-row justify-center gap-3 sm:gap-4 pt-6 border-t border-slate-800">
+          <button 
+            onClick={resetCount}
+            className="flex-1 py-3 sm:py-4 bg-slate-800 hover:bg-slate-700 rounded-xl font-bold text-base sm:text-lg text-slate-300 flex items-center justify-center gap-2 transition"
+          >
+            <RefreshCcw size={18} /> 下一打者 (清空球數)
+          </button>
+          <button 
+            onClick={nextHalfInning}
+            className="flex-1 py-3 sm:py-4 bg-blue-900 hover:bg-blue-800 rounded-xl font-bold text-base sm:text-lg text-blue-100 flex items-center justify-center gap-2 transition"
+          >
+            <RefreshCcw size={18} /> 換半局 (進到下一局)
+          </button>
+        </div>
+
+      </div>
+
+      {/* 重置確認彈出視窗 (Modal) */}
+      {showResetModal && (
+        <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-50 px-4">
+          <div className="bg-slate-800 p-6 rounded-2xl border border-slate-600 max-w-sm w-full shadow-2xl">
+            <h3 className="text-xl font-bold text-white mb-3">重新比賽</h3>
+            <p className="text-slate-400 mb-6">確定要清除所有分數與狀態，重新開始一場新比賽嗎？此動作無法復原。</p>
+            <div className="flex justify-end gap-3">
+              <button 
+                onClick={() => setShowResetModal(false)}
+                className="px-4 py-2 rounded-lg bg-slate-700 hover:bg-slate-600 text-white font-bold transition"
+              >
+                取消
+              </button>
+              <button 
+                onClick={confirmReset}
+                className="px-4 py-2 rounded-lg bg-red-600 hover:bg-red-500 text-white font-bold transition"
+              >
+                確定重置
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
